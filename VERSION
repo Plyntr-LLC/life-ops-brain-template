@@ -1,0 +1,7 @@
+# VERSION
+
+Current: 2026.11.26
+
+## 2026.11.26
+
+First public template. Folders match the Client Brain (`context/`, `projects/`, `personal/`, `todo/`). One guard script for Claude Code, Codex, Grok, Antigravity and Gemini CLI: sends wait for "send", changes wait for "approve", secrets and destructive commands are blocked. `setup.cjs` for copies made without Sephy.

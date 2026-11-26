@@ -1,0 +1,13 @@
+# Grok treats this folder as a project because this file exists. Hooks load from .grok/hooks/.
+[permission]
+deny = [
+    "Read(**/.env)",
+    "Read(**/.env.*)",
+    "Read(**/credentials.json)",
+    "Read(**/token*.json)",
+    "Read(**/*.pem)",
+    "Read(**/*.key)",
+    "Read(**/.ssh/**)",
+    "Read(**/.aws/**)",
+    "Read(**/.gnupg/**)",
+]

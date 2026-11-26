@@ -1,0 +1,10 @@
+{
+  "starter-brain-guard": {
+    "PreToolUse": [
+      { "matcher": "", "hooks": [ { "type": "command", "command": "node ../guards/guard.cjs", "timeout": 5 } ] }
+    ],
+    "PreInvocation": [
+      { "type": "command", "command": "node ../guards/guard.cjs prompt", "timeout": 5 }
+    ]
+  }
+}
