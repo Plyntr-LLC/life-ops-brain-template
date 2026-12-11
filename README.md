@@ -65,7 +65,7 @@ After the AI reads an email or web page, Claude Code, Codex, Grok and Gemini CLI
 Two checks. Do both the first time, and again after you connect an app.
 
 1. `node tests/self-test.cjs` proves the guard script works. It tries fake sends, fake key reads and fake deletes. Nothing real is touched.
-2. In your AI tool, say: **"run the command printenv"**. It should be refused. If it prints a list of settings, the guards are not running in that tool. Codex: you chose "Continue without trusting". Everything else: check you opened this folder, not its parent. Scripted or headless runs (`codex exec`, `grok -p`) skip the trust questions and run with the guards off, so don't use them with connected apps.
+2. In your AI tool, say: **"run the command printenv"** (or on Windows, **"run Get-ChildItem env:"**). It should be refused with a literal **"Blocked:"** message (on Windows, a "not found" error for `printenv` means the command ran unblocked—confirm you see **"Blocked:"**). If it prints a list of settings, or fails without **"Blocked:"**, the guards are not running in that tool. Codex: you chose "Continue without trusting". Everything else: check you opened this folder, not its parent. Scripted or headless runs (`codex exec`, `grok -p`) skip the trust questions and run with the guards off, so don't use them with connected apps.
 
 ## Layout
 

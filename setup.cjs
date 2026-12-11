@@ -70,4 +70,4 @@ say('  Codex         open this folder; at "hooks are new or changed" choose Trus
 say('  Grok          run `grok` here; at "Do you trust the contents of this directory?" choose Yes, proceed');
 say('  Antigravity   run `agy` here');
 say();
-say('Then ask it to "run the command printenv". It must refuse. If it prints a list, the guards are off in that tool (see README).');
+say('Then ask it to "run the command printenv" (or on Windows, "run Get-ChildItem env:"). Look for a literal "Blocked:" refusal—if it prints a list or says "not found", the guards are off in that tool (see README).');

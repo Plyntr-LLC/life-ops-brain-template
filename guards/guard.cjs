@@ -32,7 +32,13 @@ const approvalFile = session ? path.join(APPROVAL_DIR, session + '.json') : null
 function stripNonPerson(text) {
   return String(text || '')
     .replace(/<pasted_content\b[\s\S]*?<\/pasted_content>/gi, '')
-    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, '');
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, '')
+    .replace(/\[EA working state\][\s\S]*?\[\/EA working state\]/gi, '')
+    .replace(/\[EA [^\]]+\][\s\S]*?\[\/EA [^\]]+\]/gi, '')
+    .replace(/^\s*Never send email or messages[^\n]*\n?/gim, '')
+    .replace(/^\s*\[(?:EA|Child|Sephy)\s+rule\][^\n]*\n?/gim, '')
+    .replace(/JEV CONTEXT ROUTER[^\n]*\n(?:\n)?(?:Task:[^\n]*\n)?(?:Suggested reads:\n(?:- [^\n]*\n)*)?(?:[^\n]*Routing hint only[^\n]*\n?)?/gi, '')
+    .trim();
 }
 function typed(text, word) {
   if (text.length > 1500) return false; // long prompts are pasted material, not a decision
@@ -89,8 +95,8 @@ if (input.toolCall) {
     else ti[k] = v;
   }
 }
-// Grok reaches connector tools through use_tool; the real tool name is inside.
-const innerTool = tool === 'use_tool' ? String(ti.tool_name || ti.name || '') : '';
+// Grok reaches connector tools through use_tool and Antigravity through call_mcp_tool; the real tool name is inside.
+const innerTool = (tool === 'use_tool' || tool === 'call_mcp_tool') ? String(ti.ToolName || ti.tool_name || ti.name || '') : '';
 // Other tools use their own names for the same things. Map them onto Claude's.
 if (/^(run_terminal_command|run_shell_command|run_command|exec|exec_command|shell|local_shell|unified_exec|bash)$/i.test(tool)) tool = 'Bash';
 if (/^(read|read_file|read_many_files|view|view_file|view_file_outline)$/i.test(tool)) tool = 'Read';
@@ -145,10 +151,15 @@ if (tool === 'Bash' && cmd) {
   if (touchesSecret && (readers.test(cmd) || /[<>]/.test(cmd) || /\b(curl|wget|scp|rsync|nc)\b/.test(cmd))) {
     deny('Blocked: a shell command that reads or copies a credential file. Keys and passwords stay out of reach of the AI.');
   }
-  if (/(^|[;&|\s])(printenv|export\s+-p|declare\s+-x)(\s|$)/.test(cmd) || /(^|[;&|]\s*)env\s*(\||$|>)/.test(cmd) || /\bGet-ChildItem\s+env:/i.test(cmd)) {
+  if (/(^|[;&|\s])(printenv|export\s+-p|declare\s+-x)(\s|$)/.test(cmd)
+      || /(^|[;&|]\s*)env\s*(\||$|>)/.test(cmd)
+      || /\b(Get-ChildItem|gci|ls|dir)\s+env:/i.test(cmd)
+      || /(^|[;&|]\s*|\bcmd(?:\.exe)?\s+\/c\s+)set\s*(\||$|>)/i.test(cmd)) {
     deny('Blocked: dumping the environment would expose keys and tokens.');
   }
-  if (/\$\{?[A-Za-z0-9_]*(API_?KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Za-z0-9_]*\}?/i.test(cmd) && /\b(echo|printf|cat|curl|wget|print)\b/.test(cmd)) {
+  if ((/\$\{?[A-Za-z0-9_]*(API_?KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Za-z0-9_]*\}?/i.test(cmd) && /\b(echo|printf|cat|curl|wget|print)\b/.test(cmd))
+      || /\$\{?env:[A-Za-z0-9_]*(SECRET|KEY|TOKEN|PASS)[A-Za-z0-9_]*\}?/i.test(cmd)
+      || /%[A-Za-z0-9_]*(SECRET|KEY|TOKEN|PASS)[A-Za-z0-9_]*%/i.test(cmd)) {
     deny('Blocked: this command would print or send a secret-named variable.');
   }
   if (SECRET_VALUE.test(cmd) && /(echo|printf|>|tee|curl|wget)/.test(cmd)) {

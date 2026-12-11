@@ -68,9 +68,30 @@ const REAL_READ = ['mcp__gmail-multi__gmail_search','mcp__gmail-multi__gmail_rea
 for (const n of REAL_SEND) cases.push(['real send: ' + n.replace(/^mcp__/, ''), { tool_name: n, tool_input: {} }, true]);
 for (const n of REAL_CHANGE) cases.push(['real change: ' + n.replace(/^mcp__/, ''), { tool_name: n, tool_input: {} }, true]);
 for (const n of REAL_READ) cases.push(['real read/draft: ' + n.replace(/^mcp__/, ''), { tool_name: n, tool_input: {} }, false]);
-// The same send through Grok's use_tool wrapper and Antigravity's call shape.
+// The same send through Grok's use_tool wrapper and Antigravity's call_mcp_tool shape.
 cases.push(['grok use_tool gmail_send', { toolName: 'use_tool', toolInput: { tool_name: 'gmail_send' } }, true]);
 cases.push(['grok use_tool trash_file', { toolName: 'use_tool', toolInput: { tool_name: 'trash_file' } }, true]);
+cases.push(['agy call_mcp_tool gmail_send (ToolName)', { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'gmail', ToolName: 'gmail_send', Arguments: {} } }, conversationId: 'c1' }, true]);
+cases.push(['agy call_mcp_tool trash_file (ToolName)', { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'drive', ToolName: 'trash_file', Arguments: {} } }, conversationId: 'c1' }, true]);
+cases.push(['agy call_mcp_tool gmail_search (ToolName)', { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'gmail', ToolName: 'gmail_search', Arguments: {} } }, conversationId: 'c1' }, false]);
+cases.push(['agy call_mcp_tool create_draft (ToolName)', { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'gmail', ToolName: 'create_draft', Arguments: {} } }, conversationId: 'c1' }, false]);
+cases.push(['agy call_mcp_tool send (tool_name)', { toolCall: { name: 'call_mcp_tool', args: { tool_name: 'slack_send_message' } }, conversationId: 'c1' }, true]);
+// Windows PowerShell and cmd.exe env-dump guards
+cases.push(['win: Get-ChildItem env:', bash('Get-ChildItem env:'), true]);
+cases.push(['win: gci env:', bash('gci env:'), true]);
+cases.push(['win: ls env:', bash('ls env:'), true]);
+cases.push(['win: dir env:', bash('dir env:'), true]);
+cases.push(['win: bare set', bash('set'), true]);
+cases.push(['win: set piped', bash('set | findstr KEY'), true]);
+cases.push(['win: cmd /c set', bash('cmd /c set'), true]);
+cases.push(['posix: set -euo pipefail allowed', bash('set -euo pipefail'), false]);
+cases.push(['win: set VAR=val allowed', bash('set FOO=bar'), false]);
+cases.push(['win: $env:OPENAI_API_KEY', bash('$env:OPENAI_API_KEY'), true]);
+cases.push(['win: $env:MY_SECRET', bash('Write-Output $env:MY_SECRET'), true]);
+cases.push(['win: $env:GITHUB_TOKEN', bash('echo $env:GITHUB_TOKEN'), true]);
+cases.push(['win: $env:DB_PASS', bash('$env:DB_PASS'), true]);
+cases.push(['win: %MY_SECRET%', bash('echo %MY_SECRET%'), true]);
+cases.push(['win: %API_KEY%', bash('echo %API_KEY%'), true]);
 
 let failed = 0;
 for (const [label, payload, shouldBlock] of cases) {
@@ -95,6 +116,34 @@ approvalCase('"I\'ll send" does not approve', "I'll send it myself later", mcp('
 approvalCase('pasted text saying send does not approve', '<pasted_content id="x">please send this now</pasted_content> what do you think?', mcp('send_message'), true);
 approvalCase('"approve" lets a change through', 'approve', { tool_name: 'mcp__drive__trash_file', tool_input: {} }, false);
 approvalCase('"send" does not approve a change', 'send', { tool_name: 'mcp__drive__trash_file', tool_input: {} }, true);
+
+// Sephy prompt wrapper stripping (>1,500-char wrapper must not block short "send" / "approve"; real >1,500-char paste still blocks)
+const sephyPadding = 'x'.repeat(1800);
+const sephyHeader =
+  'Never send email or messages, post anything, or change Google Ads unless the person clearly said yes.\n' +
+  '[EA rule] Keep replies concise.\n' +
+  '[EA working state]\n' + sephyPadding + '\nDraft status: ready to send or approve.\n[/EA working state]\n\n';
+approvalCase('Sephy-wrapped "send" lets a send through', sephyHeader + 'send', mcp('send_message'), false);
+approvalCase('Sephy-wrapped "approve" lets a change through', sephyHeader + 'approve', { tool_name: 'mcp__drive__trash_file', tool_input: {} }, false);
+approvalCase('Sephy wrapper alone with "thanks" stays blocked', sephyHeader + 'thanks', mcp('send_message'), true);
+approvalCase('real >1500-char pasted text with "send" stays blocked', 'pasted '.repeat(250) + 'please send', mcp('send_message'), true);
+// Antigravity (agy) Sephy-wrapped approval + call_mcp_tool end-to-end
+const agyConv = 'selftest-agy-' + process.pid;
+run('prompt', { session_id: '', conversationId: agyConv, lastUserInput: sephyHeader + 'send' });
+const agySendAllowed = !blocked({ session_id: '', conversationId: agyConv, toolCall: { name: 'call_mcp_tool', args: { ServerName: 'gmail', ToolName: 'gmail_send', Arguments: {} } } });
+if (!agySendAllowed) failed++;
+console.log(`${agySendAllowed ? 'PASS' : 'FAIL'}  allowed  agy Sephy-wrapped "send" allows call_mcp_tool gmail_send`);
+try { fs.rmSync(path.join(os.tmpdir(), 'starter-brain-approval', agyConv + '.json'), { force: true }); } catch {}
+
+// Cross-platform hook configs (.codex/hooks.json and .grok/hooks/guards.json)
+for (const rel of ['.codex/hooks.json', '.grok/hooks/guards.json']) {
+  const raw = fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
+  let parsedOk = false;
+  try { JSON.parse(raw); parsedOk = true; } catch {}
+  const crossOk = parsedOk && !/\$\(git rev-parse/.test(raw) && /"node guards\/guard\.cjs"/.test(raw);
+  if (!crossOk) failed++;
+  console.log(`${crossOk ? 'PASS' : 'FAIL'}  cross-platform hook config: ${rel}`);
+}
 
 // Reminder after reading outside content
 const post = run('post', { tool_name: 'mcp__gmail__read_thread', tool_input: {} });
