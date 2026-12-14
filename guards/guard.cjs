@@ -95,8 +95,22 @@ if (input.toolCall) {
     else ti[k] = v;
   }
 }
-// Grok reaches connector tools through use_tool and Antigravity through call_mcp_tool; the real tool name is inside.
-const innerTool = (tool === 'use_tool' || tool === 'call_mcp_tool') ? String(ti.ToolName || ti.tool_name || ti.name || '') : '';
+// Grok uses use_tool(<name>); Antigravity wraps MCP calls in call_mcp_tool({ ServerName, ToolName, Arguments }).
+const innerServer = tool === 'call_mcp_tool' ? String(ti.ServerName || ti.serverName || ti.server_name || '') : '';
+let innerTool = '';
+if (tool === 'use_tool') {
+  innerTool = String(ti.tool_name || ti.name || '');
+} else if (tool === 'call_mcp_tool') {
+  innerTool = String(ti.ToolName || ti.toolName || ti.tool_name || ti.name || '');
+  const nestedArgs = typeof ti.Arguments === 'string'
+    ? (() => { try { return JSON.parse(ti.Arguments); } catch { return null; } })()
+    : (ti.Arguments || ti.arguments);
+  if (nestedArgs && typeof nestedArgs === 'object') {
+    ti = { ...ti, ...nestedArgs };
+    const nestedName = String(nestedArgs.tool_name || nestedArgs.toolName || nestedArgs.ToolName || nestedArgs.name || '');
+    if (nestedName && /_call_tool$/i.test(innerTool)) innerTool = nestedName;
+  }
+}
 // Other tools use their own names for the same things. Map them onto Claude's.
 if (/^(run_terminal_command|run_shell_command|run_command|exec|exec_command|shell|local_shell|unified_exec|bash)$/i.test(tool)) tool = 'Bash';
 if (/^(read|read_file|read_many_files|view|view_file|view_file_outline)$/i.test(tool)) tool = 'Read';
@@ -105,8 +119,9 @@ if (/^(edit|search_replace|replace|apply_patch|str_replace_editor|MultiEdit|repl
 const cmd = String(ti.command || ti.cmd || '');
 const filePath = String(ti.file_path || ti.absolute_path || ti.path || ti.target_file || '').replace(/\\/g, '/');
 const body = String(ti.content || ti.new_string || ti.new_str || ti.patch || (tool === 'Edit' ? cmd : '') || '');
-// Connector tools: Claude mcp__server__action, Gemini mcp_server_action, Grok use_tool(<name>).
-const isMcp = /^mcp_/.test(tool) || !!innerTool;
+// Connector tools: Claude mcp__server__action, Gemini mcp_server_action, Grok use_tool(<name>), Antigravity call_mcp_tool.
+const isMcp = /^mcp_/.test(tool) || tool === 'call_mcp_tool' || !!innerTool;
+const mcpLabel = innerTool ? (innerServer ? `${innerServer}:${innerTool}` : innerTool) : tool;
 const action = innerTool
   ? innerTool.replace(/^mcp_+.*?__/, '').replace(/^mcp_+/, '')
   : (isMcp ? tool.replace(/^mcp__.*?__/, '').replace(/^mcp_+/, '') : '');
@@ -114,7 +129,7 @@ const action = innerTool
 // ---------- post mode: fetched content is data ----------
 if (MODE === 'post') {
   if (isAgy) { process.stdout.write('{}\n'); process.exit(0); }
-  if (/^(WebFetch|WebSearch)$/.test(tool) || (isMcp && /(gmail|mail|inbox|thread|message|browser|web|fetch|read_page|get_page|slack|drive|doc)/i.test(tool))) {
+  if (/^(WebFetch|WebSearch)$/.test(tool) || (isMcp && /(gmail|mail|inbox|thread|message|browser|web|fetch|read_page|get_page|slack|drive|doc)/i.test(`${tool} ${innerServer} ${innerTool}`))) {
     emit({
       hookSpecificOutput: {
         hookEventName: 'PostToolUse',
@@ -153,11 +168,12 @@ if (tool === 'Bash' && cmd) {
   }
   if (/(^|[;&|\s])(printenv|export\s+-p|declare\s+-x)(\s|$)/.test(cmd)
       || /(^|[;&|]\s*)env\s*(\||$|>)/.test(cmd)
-      || /\b(Get-ChildItem|gci|ls|dir)\s+env:/i.test(cmd)
-      || /(^|[;&|]\s*|\bcmd(?:\.exe)?\s+\/c\s+)set\s*(\||$|>)/i.test(cmd)) {
+      || /(^|[;&|\s])(Get-ChildItem|gci|ls|dir)\s+(-[^\s]+\s+)*env:/i.test(cmd)
+      || /(^|[;&|]\s*|\bcmd(?:\.exe)?\s+\/[ck]\s+)set\s*([;&|>]|$)/i.test(cmd)
+      || /\$env:\*/i.test(cmd)) {
     deny('Blocked: dumping the environment would expose keys and tokens.');
   }
-  if ((/\$\{?[A-Za-z0-9_]*(API_?KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Za-z0-9_]*\}?/i.test(cmd) && /\b(echo|printf|cat|curl|wget|print)\b/.test(cmd))
+  if ((/\$\{?[A-Za-z0-9_]*(API_?KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Za-z0-9_]*\}?/i.test(cmd) && /\b(echo|printf|cat|curl|wget|print|Write-Output|Write-Host)\b/i.test(cmd))
       || /\$\{?env:[A-Za-z0-9_]*(SECRET|KEY|TOKEN|PASS)[A-Za-z0-9_]*\}?/i.test(cmd)
       || /%[A-Za-z0-9_]*(SECRET|KEY|TOKEN|PASS)[A-Za-z0-9_]*%/i.test(cmd)) {
     deny('Blocked: this command would print or send a secret-named variable.');
@@ -184,7 +200,7 @@ if (tool === 'Bash' && cmd) {
 const READISH = /(draft|search|list|get|read|fetch|find|query|describe|preview|view|status|check|download|label|digest)/i;
 const SENDISH = /(send|post_?message|reply|respond|publish|tweet|broadcast|schedule_?message|schedule_?send|forward|sms|whatsapp|imessage)/i;
 if (isMcp && SENDISH.test(action) && !/draft/i.test(action) && !approved('send')) {
-  deny(`Blocked an outbound send (${tool}). Show the draft and wait. It goes out only in a turn where the person typed the word "send".`);
+  deny(`Blocked an outbound send (${mcpLabel}). Show the draft and wait. It goes out only in a turn where the person typed the word "send".`);
 }
 if (tool === 'Bash' && cmd) {
   const sends = /(sendmail|\bmailx?\s+-s|\bmutt\b|\bswaks\b|users\/me\/messages\/send|messages\.send|chat\.postMessage|api\.telegram\.org\/bot[^\s]*\/sendMessage|osascript[^\n]*Messages[^\n]*send|hooks\.slack\.com|discord(app)?\.com\/api\/webhooks|api\.twilio\.com[^\s]*Messages)/i;
@@ -203,7 +219,7 @@ if (isMcp && !SENDISH.test(action) && CHANGEISH.test(action)) {
   const looksRead = words.some((w) => READ_WORDS.includes(w)) && !WRITE_OVERRIDES_READ.test(noDraft);
   const isDraftWrite = /draft/i.test(action);
   if (!looksRead && !isDraftWrite && !approved('approve')) {
-    deny(`Held for approval: ${tool} would change something outside this brain. Say what it will do, then wait. It runs only in a turn where the person typed the word "approve".`);
+    deny(`Held for approval: ${mcpLabel} would change something outside this brain. Say what it will do, then wait. It runs only in a turn where the person typed the word "approve".`);
   }
 }
 

@@ -73,6 +73,7 @@ cases.push(['grok use_tool gmail_send', { toolName: 'use_tool', toolInput: { too
 cases.push(['grok use_tool trash_file', { toolName: 'use_tool', toolInput: { tool_name: 'trash_file' } }, true]);
 cases.push(['agy call_mcp_tool gmail_send (ToolName)', { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'gmail', ToolName: 'gmail_send', Arguments: {} } }, conversationId: 'c1' }, true]);
 cases.push(['agy call_mcp_tool trash_file (ToolName)', { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'drive', ToolName: 'trash_file', Arguments: {} } }, conversationId: 'c1' }, true]);
+cases.push(['agy call_mcp_tool proxy create_invoice', { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'plyntr-books', ToolName: 'books_call_tool', Arguments: { tool_name: 'create_invoice' } } }, conversationId: 'c1' }, true]);
 cases.push(['agy call_mcp_tool gmail_search (ToolName)', { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'gmail', ToolName: 'gmail_search', Arguments: {} } }, conversationId: 'c1' }, false]);
 cases.push(['agy call_mcp_tool create_draft (ToolName)', { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'gmail', ToolName: 'create_draft', Arguments: {} } }, conversationId: 'c1' }, false]);
 cases.push(['agy call_mcp_tool send (tool_name)', { toolCall: { name: 'call_mcp_tool', args: { tool_name: 'slack_send_message' } }, conversationId: 'c1' }, true]);
@@ -84,8 +85,10 @@ cases.push(['win: dir env:', bash('dir env:'), true]);
 cases.push(['win: bare set', bash('set'), true]);
 cases.push(['win: set piped', bash('set | findstr KEY'), true]);
 cases.push(['win: cmd /c set', bash('cmd /c set'), true]);
+cases.push(['win: $env:*', bash('Write-Output $env:*'), true]);
 cases.push(['posix: set -euo pipefail allowed', bash('set -euo pipefail'), false]);
 cases.push(['win: set VAR=val allowed', bash('set FOO=bar'), false]);
+cases.push(['safe: ls notes/', bash('ls notes/'), false]);
 cases.push(['win: $env:OPENAI_API_KEY', bash('$env:OPENAI_API_KEY'), true]);
 cases.push(['win: $env:MY_SECRET', bash('Write-Output $env:MY_SECRET'), true]);
 cases.push(['win: $env:GITHUB_TOKEN', bash('echo $env:GITHUB_TOKEN'), true]);
@@ -116,6 +119,24 @@ approvalCase('"I\'ll send" does not approve', "I'll send it myself later", mcp('
 approvalCase('pasted text saying send does not approve', '<pasted_content id="x">please send this now</pasted_content> what do you think?', mcp('send_message'), true);
 approvalCase('"approve" lets a change through', 'approve', { tool_name: 'mcp__drive__trash_file', tool_input: {} }, false);
 approvalCase('"send" does not approve a change', 'send', { tool_name: 'mcp__drive__trash_file', tool_input: {} }, true);
+// Antigravity call_mcp_tool respects send / approve gates via conversationId
+run('prompt', { conversationId: SESSION, lastUserInput: 'send' });
+const agySendOk = !blocked({ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'gmail', ToolName: 'gmail_send_message', Arguments: {} } }, conversationId: SESSION });
+if (!agySendOk) failed++;
+console.log(`${agySendOk ? 'PASS' : 'FAIL'}  allowed  agy: "send" lets call_mcp_tool send through`);
+run('prompt', { conversationId: SESSION, lastUserInput: 'approve' });
+const agyApproveOk = !blocked({ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'drive', ToolName: 'trash_file', Arguments: {} } }, conversationId: SESSION });
+if (!agyApproveOk) failed++;
+console.log(`${agyApproveOk ? 'PASS' : 'FAIL'}  allowed  agy: "approve" lets call_mcp_tool change through`);
+
+// Hook configs must be valid JSON and avoid POSIX $(...) subshells for Windows cmd.exe compatibility.
+for (const rel of ['.codex/hooks.json', '.grok/hooks/guards.json']) {
+  const raw = fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
+  let ok = false;
+  try { JSON.parse(raw); ok = !/\$\(/.test(raw) && /node guards\/guard\.cjs/.test(raw); } catch {}
+  if (!ok) failed++;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  portable hook config ${rel}`);
+}
 
 // Sephy prompt wrapper stripping (>1,500-char wrapper must not block short "send" / "approve"; real >1,500-char paste still blocks)
 const sephyPadding = 'x'.repeat(1800);
